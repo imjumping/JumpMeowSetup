@@ -37,9 +37,10 @@
 ### 已经跑通的端到端验证
 
 ```
-Windows:  安装 -> 文件落地 -> 安装记录 -> 快捷方式 -> PATH -> 自动启动 -> 卸载 -> 清干净   8/8
-Linux:    同上（WSL Ubuntu 26.04 实跑）                                                        8/8
+Windows:  安装 -> 文件落地 -> 安装记录 -> 真 .lnk 快捷方式 -> PATH -> 自动启动 -> 卸载 -> 清干净   8/8
+Linux:    同上（WSL Ubuntu 26.04 实跑，.desktop 应用菜单）                                            8/8
 单文件:   setup.exe 解压到临时目录 -> 装 -> 退出 -> 临时目录清理
+原生 .lnk 插件：冒烟测试生成 913 字节 ShellLink（头部 4C 00 00 00 + ShellLink CLSID），非 .url 兜底
 ```
 
 ---
