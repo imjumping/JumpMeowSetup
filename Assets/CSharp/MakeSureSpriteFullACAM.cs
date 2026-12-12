@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 [RequireComponent(typeof(SpriteRenderer))]
@@ -13,9 +14,13 @@ public class MakeSureSpriteFullACAM : MonoBehaviour
     {
         mainCam = Camera.main;
         spriteRenderer = GetComponent<SpriteRenderer>();
+        StartCoroutine(FitToScreenAfter1S());
+    }
+    IEnumerator FitToScreenAfter1S()
+    {
+        yield return new WaitForSeconds(1);
         FitToScreen();
     }
-
     void LateUpdate()
     {
         // 检测相机大小或屏幕比例是否变化

@@ -112,3 +112,17 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# JumpMeow: 构建产物
+/[Bb]uild/
+/SetupBIN/
+/SetupOutput/
+/Bootstrapper/build/
+Bootstrapper/*.obj
+Bootstrapper/*.exe
+NativeShortcut/build_tmp/
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
