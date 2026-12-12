@@ -79,6 +79,7 @@ sysinfo.txt
 mono_crash.*
 
 # Builds
+/WindowsIDE/
 *.apk
 *.aab
 *.unitypackage
