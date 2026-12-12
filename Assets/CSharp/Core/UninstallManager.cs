@@ -118,26 +118,38 @@ public static class UninstallManager
                 var sb = new StringBuilder();
                 sb.AppendLine("@echo off");
                 sb.AppendLine("chcp 65001 >nul");
-                sb.AppendLine("setlocal");
+                sb.AppendLine("setlocal EnableDelayedExpansion");
                 sb.AppendLine("set \"DIR=%~dp0\"");
                 sb.AppendLine("set \"MANIFEST=%~dp0" + ManifestFileName + "\"");
                 sb.AppendLine("echo 正在卸载 " + (config != null ? config.NameLocal : "") + " ...");
                 sb.AppendLine("if exist \"%MANIFEST%\" (");
-                sb.AppendLine("  for /f \"usebackq tokens=*\" %%f in (\"%MANIFEST%\") do call :handle \"%%f\"");
+                sb.AppendLine("  for /f \"usebackq tokens=* delims=\" %%L in (\"%MANIFEST%\") do call :handle \"%%~L\"");
                 sb.AppendLine(")");
-                // 目录里剩下的东西（运行期生成的临时文件、空目录）也清掉
-                sb.AppendLine("del /f /q \"%DIR%*.*\" >nul 2>nul");
+                // 目录里剩下的东西也清掉。绝不能 del "%DIR%*.*" —— 那会把正在
+                // 运行的卸载器自己删掉，脚本从中间断掉，后面的自删/删目录全不执行。
+                sb.AppendLine("for %%f in (\"%DIR%*.*\") do if /i not \"%%~ff\"==\"%~f0\" del /f /q \"%%~f\" >nul 2>nul");
                 sb.AppendLine("for /d %%d in (\"%DIR%*\") do rd /s /q \"%%d\" >nul 2>nul");
                 sb.AppendLine("echo 卸载完成。");
                 sb.AppendLine("timeout /t 2 >nul");
-                sb.AppendLine("start \"\" /b cmd /c \"timeout /t 2 >nul & del /f /q \\\"" + path + "\\\"\"");
+                // 先切到 TEMP 再自删，否则当前目录被占用，安装目录删不掉。
+                // cmd /c 的引号字符串里用 "" 表示一个字面引号（\" 在 cmd 里不是转义）。
+                sb.AppendLine("set \"SELF=%~f0\"");
+                sb.AppendLine("start \"\" /b cmd /c \"cd /d \"\"%TEMP%\"\" & timeout /t 2 >nul & del /f /q \"\"%SELF%\"\" & rd /s /q \"\"%DIR%.\"\" 2>nul\"");
                 sb.AppendLine("exit /b 0");
                 sb.AppendLine(":handle");
                 sb.AppendLine("set \"line=%~1\"");
-                sb.AppendLine("set \"verb=%line:~0,4%\"");
-                sb.AppendLine("set \"arg=%line:~5%\"");
-                sb.AppendLine("if /i \"%verb%\"==\"file\" del /f /q \"%arg%\" >nul 2>nul");
-                sb.AppendLine("if /i \"%verb%\"==\"shortcut\" del /f /q \"%arg%\" >nul 2>nul");
+                sb.AppendLine("if \"!line!\"==\"\" goto :eof");
+                sb.AppendLine("if \"!line:~0,1!\"==\"#\" goto :eof");
+                // 按第一个空格拆成 verb + arg（不能再按固定 4 字符切，"shortcut" 会被截断）
+                sb.AppendLine("set \"verb=\"");
+                sb.AppendLine("set \"arg=\"");
+                sb.AppendLine("for /f \"tokens=1,*\" %%v in (\"!line!\") do ( set \"verb=%%v\" & set \"arg=%%w\" )");
+                sb.AppendLine("if /i \"!verb!\"==\"file\" del /f /q \"!arg!\" >nul 2>nul");
+                sb.AppendLine("if /i \"!verb!\"==\"shortcut\" del /f /q \"!arg!\" >nul 2>nul");
+                sb.AppendLine("if /i \"!verb!\"==\"regkey\" reg delete \"HKCU\\!arg!\" /f >nul 2>nul");
+                // 用注册表 API 显式保留原来的值类型（REG_EXPAND_SZ），
+                // 不能用 SetEnvironmentVariable —— 那个会把它降成 REG_SZ，%VAR% 就不再展开。
+                sb.AppendLine("if /i \"!verb!\"==\"path\" powershell -NoProfile -Command \"$d='!arg!'; $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if($k){ $p=$k.GetValue('Path'); $t=$k.GetValueKind('Path'); if($p){ $q=($p -split ';' | Where-Object { $_ -and ($_ -ne $d) }) -join ';'; $k.SetValue('Path',$q,$t) }; $k.Close() }\" >nul 2>nul");
                 sb.AppendLine("goto :eof");
                 File.WriteAllText(path, sb.ToString(), Utf8NoBom);
                 return path;
@@ -155,7 +167,10 @@ public static class UninstallManager
             sh.AppendLine("  case \"$line\" in");
             sh.AppendLine("    file\\ *) rm -f \"${line#file }\" ;;");
             sh.AppendLine("    shortcut\\ *) rm -f \"${line#shortcut }\" ;;");
-            // path 行是要从系统 PATH 里撤掉的目录，不是文件，别删
+            // path 行是要从 ~/.profile / ~/.bashrc 里撤掉的目录，不是文件，别删
+            sh.AppendLine("    path\\ *) _d=\"${line#path }\"; for _f in \"$HOME/.profile\" \"$HOME/.bashrc\"; do");
+            sh.AppendLine("      if [ -f \"$_f\" ]; then grep -vF \"$_d\" \"$_f\" > \"$_f.jmuninst\" 2>/dev/null && mv \"$_f.jmuninst\" \"$_f\"; fi");
+            sh.AppendLine("    done ;;");
             sh.AppendLine("  esac");
             sh.AppendLine("done < \"$MANIFEST\"");
             sh.AppendLine("rm -f \"$MANIFEST\"");
@@ -382,11 +397,14 @@ public static class UninstallManager
                 if (record.pathModified && !string.IsNullOrEmpty(record.pathDir))
                     PlatformServices.RemoveFromSystemPath(record.pathDir);
 
-                // 移除系统登记
+                // 移除系统登记：优先用安装时记录的准确键名，
+                // 否则 appName 后来改过 / 大小写不同就会删错，残留"应用和功能"条目。
+                string regKey = !string.IsNullOrEmpty(record.registryKey)
+                    ? record.registryKey
+                    : UninstallRegistryRoot + "\\" + SanitizeRegistryKey(record.appName);
                 if (PlatformServices.IsWindows)
                 {
-                    RegistryHelper.DeleteKeyTree(UninstallRegistryRoot + "\\" +
-                        SanitizeRegistryKey(record.appName));
+                    RegistryHelper.DeleteKeyTree(regKey);
                 }
                 else if (PlatformServices.IsLinux)
                 {
@@ -405,6 +423,9 @@ public static class UninstallManager
 
             // 兜底：扫描安装目录，把没记录到的文件也删掉
             DeleteLeftovers(installDir, errors);
+
+            // 最后把安装目录本身也删掉（此时里面只剩卸载器自身，交给它自删）
+            TryRemoveInstallDir(installDir, errors);
 
             message = errors.Count == 0
                 ? "卸载完成。"
@@ -440,11 +461,15 @@ public static class UninstallManager
                 catch (Exception) { errors.Add("删除文件失败：" + file); }
             }
 
-            foreach (string dir in Directory.GetDirectories(installDir, "*", SearchOption.AllDirectories))
+            // 从最深到最浅删空目录，否则父目录会因为还有子目录而删不掉
+            var dirs = new List<string>(
+                Directory.GetDirectories(installDir, "*", SearchOption.AllDirectories));
+            dirs.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (string dir in dirs)
             {
                 try
                 {
-                    if (Directory.GetFileSystemEntries(dir).Length == 0)
+                    if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length == 0)
                         Directory.Delete(dir);
                 }
                 catch { }
@@ -453,6 +478,26 @@ public static class UninstallManager
         catch (Exception e)
         {
             errors.Add("清理安装目录失败：" + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 删除安装目录本身。正常卸载后里面应只剩卸载器（正在运行，删不掉），
+    /// 删不掉不算错误——原生/脚本卸载器会自己收尾。
+    /// </summary>
+    private static void TryRemoveInstallDir(string installDir, List<string> errors)
+    {
+        try
+        {
+            if (!Directory.Exists(installDir))
+                return;
+            if (Directory.GetFileSystemEntries(installDir).Length == 0)
+                Directory.Delete(installDir);
+        }
+        catch (Exception e)
+        {
+            // 卸载器自身还在里面，属于预期情况，不记错误
+            Debug.Log("[UninstallManager] 安装目录暂未删除（卸载器自删时处理）：" + e.Message);
         }
     }
 }

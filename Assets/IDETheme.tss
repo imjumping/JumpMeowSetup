@@ -1,2 +1,51 @@
 @import url("unity-theme://default");
-VisualElement {}
+
+/* =====================================================================
+   JumpMeow IDE · Material Design 3 (dark, high contrast)
+   深色底 + 亮色文字。内联样式负责卡片/按钮，这里负责所有默认控件，
+   保证 TextField 标签、Slider、ScrollView 等不会是深色字压深色底。
+   ===================================================================== */
+
+* {
+    -unity-font-style: normal;
+}
+
+Label {
+    color: #F2F4FC;
+    font-size: 13px;
+}
+
+/* 字段标签：次要文字，用 on-surface-variant */
+.unity-base-field__label,
+.unity-text-field__label {
+    color: #B6BECE;
+    font-size: 12px;
+}
+
+/* 输入框文字 */
+.unity-text-field__input,
+.unity-base-field__input,
+TextField {
+    color: #F2F4FC;
+    font-size: 13px;
+}
+
+.unity-text-field__input {
+    -unity-text-align: middle-left;
+}
+
+/* 按钮 */
+.unity-button {
+    color: #F2F4FC;
+    font-size: 13px;
+}
+
+/* Slider 标签 */
+.unity-slider__label,
+.unity-base-slider__label {
+    color: #B6BECE;
+}
+
+ScrollView {
+    color: #F2F4FC;
+}

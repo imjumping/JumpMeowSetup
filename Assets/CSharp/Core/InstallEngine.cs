@@ -9,9 +9,9 @@ using UnityEngine;
 [Serializable]
 public sealed class InstallOptions
 {
-    public bool createDesktopShortcut;
-    public bool createStartMenuShortcut;
-    public bool addToPath;
+    public bool createDesktopShortcut = true;
+    public bool createStartMenuShortcut = true;
+    public bool addToPath = true;
     public bool launchAfterInstall = true;
 
     public static InstallOptions Default()
@@ -224,7 +224,19 @@ public class InstallEngine : MonoBehaviour
             if (cancelRequested)
                 throw new OperationCanceledException();
 
-            string mainExe = ResolveMainExecutable();
+            // Files 块里的标志位也要生效（IDE 生成的配置靠这个驱动，而不是向导复选框）。
+            // 任一来源要求创建就创建：向导选项 OR 文件映射标志。
+            bool wantDesktop = options.createDesktopShortcut;
+            bool wantMenu = options.createStartMenuShortcut;
+            bool wantPath = options.addToPath;
+            foreach (FileMapping m in config.Mappings)
+            {
+                if (m.DesktopShortcut) wantDesktop = true;
+                if (m.MenuShortcut) wantMenu = true;
+                if (m.AddToPath) wantPath = true;
+            }
+
+            string mainExe = ResolveMainExecutable(installed);
             outcome.mainExecutable = mainExe;
             outcome.filesInstalled = installed.Count;
 
@@ -239,8 +251,14 @@ public class InstallEngine : MonoBehaviour
             };
             record.files.AddRange(installed);
 
-            // 快捷方式
-            if (options.createDesktopShortcut && !string.IsNullOrEmpty(mainExe))
+            // 快捷方式：mainExe 为空时不再整段跳过，先从已安装文件里兜底探测一次。
+            if ((wantDesktop || wantMenu) && string.IsNullOrEmpty(mainExe))
+            {
+                mainExe = GuessMainExecutable(installed);
+                outcome.mainExecutable = mainExe;
+            }
+
+            if (wantDesktop && !string.IsNullOrEmpty(mainExe))
             {
                 TryStep("桌面快捷方式", delegate
                 {
@@ -250,7 +268,7 @@ public class InstallEngine : MonoBehaviour
                         record.shortcuts.Add(lnk);
                 });
             }
-            if (options.createStartMenuShortcut && !string.IsNullOrEmpty(mainExe))
+            if (wantMenu && !string.IsNullOrEmpty(mainExe))
             {
                 TryStep("应用菜单快捷方式", delegate
                 {
@@ -261,18 +279,22 @@ public class InstallEngine : MonoBehaviour
                 });
             }
 
-            // 系统 PATH
-            if (options.addToPath && !string.IsNullOrEmpty(mainExe))
+            // 系统 PATH：没主程序时退化为把整个安装目录加进 PATH
+            if (wantPath)
             {
                 TryStep("写入系统 PATH", delegate
                 {
-                    string exeDir = Path.GetDirectoryName(mainExe);
-                    string backup = PlatformServices.AddToSystemPath(exeDir);
+                    string pathDir = !string.IsNullOrEmpty(mainExe)
+                        ? Path.GetDirectoryName(mainExe)
+                        : installDir;
+                    if (string.IsNullOrEmpty(pathDir))
+                        pathDir = installDir;
+                    string backup = PlatformServices.AddToSystemPath(pathDir);
                     if (backup != null)
                     {
                         record.pathModified = true;
                         record.pathBackup = backup;
-                        record.pathDir = exeDir;
+                        record.pathDir = pathDir;
                     }
                 });
             }
@@ -524,7 +546,7 @@ public class InstallEngine : MonoBehaviour
         }
     }
 
-    private string ResolveMainExecutable()
+    private string ResolveMainExecutable(List<string> installed)
     {
         if (config == null)
             return null;
@@ -532,7 +554,7 @@ public class InstallEngine : MonoBehaviour
         string appExe = config.AppExe;
         if (string.IsNullOrEmpty(appExe))
         {
-            // 没配置就找 Payload 里第一个可执行文件
+            // 没配置就找 Files 映射里第一个标了 exec 的
             foreach (FileMapping m in config.Mappings)
             {
                 if (m.Executable)
@@ -543,10 +565,42 @@ public class InstallEngine : MonoBehaviour
             }
         }
 
+        // 配置里没写 AppExe / exec 时，从实际装进去的文件里挑一个可执行文件
         if (string.IsNullOrEmpty(appExe))
+            return GuessMainExecutable(installed);
+
+        string abs = Path.Combine(installDir, appExe.Replace('/', Path.DirectorySeparatorChar));
+        // 配置写的路径可能带前缀目录或大小写不符，找不到就同样兜底探测
+        return File.Exists(abs) ? abs : GuessMainExecutable(installed);
+    }
+
+    /// <summary>
+    /// 从已安装的文件里挑一个最像主程序的：优先 .exe / 无扩展名可执行文件，
+    /// 其次带可执行位的；都没有就返回 null。返回的是绝对路径。
+    /// </summary>
+    private string GuessMainExecutable(List<string> installed)
+    {
+        if (installed == null || installed.Count == 0)
             return null;
 
-        return Path.Combine(installDir, appExe.Replace('/', Path.DirectorySeparatorChar));
+        string[] preferExt = PlatformServices.IsWindows
+            ? new[] { ".exe", ".com", ".bat", ".cmd" }
+            : new[] { "", ".x86_64", ".sh", ".bin" };
+
+        foreach (string want in preferExt)
+        {
+            foreach (string rel in installed)
+            {
+                string ext = Path.GetExtension(rel);
+                if (!string.Equals(ext, want, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string abs = Path.Combine(installDir,
+                    rel.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(abs))
+                    return abs;
+            }
+        }
+        return null;
     }
 
     private string ResolveIconPath()

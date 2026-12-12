@@ -20,19 +20,23 @@ public class CheckMarkChecker : MonoBehaviour, IPageListener
     /// <summary>历史快照，保持原有字段名以兼容旧代码。</summary>
     public static bool[] CheckData = { true, true, true };
 
+    /// <summary>
+    /// Toggle 没在场景里绑定时不能一律返回 false —— 那会让快捷方式/PATH 静默失效。
+    /// 未绑定就按"默认开启"处理（与 InstallOptions.Default() 一致）。
+    /// </summary>
     public bool DesktopShortcut
     {
-        get { return ShortToggle != null && ShortToggle.isOn; }
+        get { return ShortToggle == null || ShortToggle.isOn; }
     }
 
     public bool ApplicationMenuShortcut
     {
-        get { return ApplicationMenuToggle != null && ApplicationMenuToggle.isOn; }
+        get { return ApplicationMenuToggle == null || ApplicationMenuToggle.isOn; }
     }
 
     public bool AddToPath
     {
-        get { return PATHToggle != null && PATHToggle.isOn; }
+        get { return PATHToggle == null || PATHToggle.isOn; }
     }
 
     public void OnPageChanged(int newPage)

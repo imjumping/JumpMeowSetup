@@ -33,6 +33,8 @@
 | 命令行无人值守安装 | ✅ |
 | IDE：选文件夹 → 打包 → 编译引导器 → 合成单文件 | ✅ |
 | 多语言（6 语种内置文案 + `TextWithLang` 覆盖） | ✅ |
+| `Files` 块标志位 `exec/desktop/menu/path` 驱动快捷方式、主程序、PATH | ✅ |
+| IDE：MD3 深色高对比界面 + 本地化编辑 + 背景图更换 | ✅ |
 
 ### 已经跑通的端到端验证
 
@@ -122,6 +124,9 @@ Codes
   `%LOCALAPPDATA%\Programs` / `~/.local/share`，并在界面上说明。
 - `Files` 块为空 = 整个 `Payload` 原样装到安装目录。
 - `Files` 的标志位：`exec`（主程序）、`desktop`（桌面快捷方式）、`menu`（应用菜单）、`path`（加入 PATH）。
+  这些标志位**和向导勾选框是"或"的关系**——任一要求创建就创建。没写 `AppExe` / `exec` 时，
+  安装引擎会从已装文件里自动探测主程序（Windows 找 `.exe`，Linux 找无扩展名可执行文件）。
+  `path` 没有主程序时退化为把整个安装目录加进 PATH。
 
 ### `TextWithLang`
 
@@ -147,7 +152,8 @@ Assets/CSharp/
 │   ├── PlatformServices.cs         ← 默认路径/写权限探测/PATH/提权
 │   ├── WindowsRegistry.cs          ← 注册表（.NET Standard 2.1 没有 Registry 类）
 │   ├── ShortcutManager.cs          ← .lnk（原生插件优先）/ .desktop
-│   ├── UninstallManager.cs         ← 卸载器落位 + 卸载清单 + 系统登记
+│   ├── UninstallManager.cs         ← 卸载器落位 + 卸载清单 + 系统登记 + 彻底清理
+│   ├── CheckMarkChecker.cs         ← 三个勾选框（未绑定时默认开启）
 │   ├── NetworkDownloader.cs        ← 网络下载
 │   ├── UnixFileHelper.cs           ← chmod/access（P/Invoke libc）
 │   └── SetupPackageBuilder.cs      ← 打包器（运行时程序集，IDE 也要用）
@@ -183,9 +189,22 @@ NativeShortcut/
 Tools/
 ├── mkpkg.py                        ← 生成自解压安装包（独立于 IDE 时用）
 ├── e2e_test.sh / e2e_test_linux.sh ← 端到端测试
+├── verify_uninstall.py             ← 离线验证生成的 Uninstall.cmd
 ├── make_background.py              ← 生成 IDE 背景图
 └── scenescan.py                    ← 场景层级查看
 ```
+
+### 卸载与 PATH 还原
+
+`uninstall.txt` 的每一行是 `verb arg`。Windows 兜底 `Uninstall.cmd` 按**第一个空格**
+拆 verb（旧版按固定 4 字符切，`shortcut` 被截成 `shor` 导致快捷方式删不掉）；
+`path` 行用注册表 API 显式保留 `REG_EXPAND_SZ` 类型，不会把 `%VAR%` 写坏。
+兜底脚本清目录时也会跳过卸载器自身，否则会把正在运行的脚本删掉、后面全不执行。
+C# 侧 `PerformUninstall` 用安装时记录的准确注册表键名删除"应用和功能"条目，
+并在删完文件后把安装目录本身也删掉。
+
+`Tools/verify_uninstall.py` 可以离线验证生成的 `Uninstall.cmd`：构造合成清单跑一遍，
+检查 `shortcut` / `file` 是否被删除、脚本是否走到"卸载完成"。
 
 ### 不用关掉 Unity 也能跑构建
 
@@ -261,8 +280,29 @@ Windows/Win64 与编辑器启用，不会被打进 Linux 构建。
 
 ## IDE
 
-`Assets/Scenes/IDE.unity` 就是 IDE 的场景，界面用 **UI Toolkit** 写的
-（运行时用代码搭，不用在场景里摆 GameObject）。它做三件事：
+`Assets/Scenes/IDE.unity` 就是 IDE 的场景，界面用 **UI Toolkit + Material Design 3**
+深色高对比配色写的（运行时用代码搭，不用在场景里摆 GameObject）。四个标签页：
+
+1. **项目**：选要装的文件夹、填程序信息（`Install.ConfigMeow`）、输出目录
+2. **本地化**：表格化编辑向导文案，一键生成 `TextWithLang`
+3. **外观**：更换背景图 `Background.png`、切换主色预设
+4. **打包**：手改配置、看日志、生成普通/单文件安装包
+
+### 本地化编辑（`TextWithLang`）
+
+列顺序固定 **简中 | 繁中 | 日 | 韩 | 俄**（英文走内置表，不在文件里）。
+内置 14 个常用 `Wizard*` Key 作为起点，支持增删行、从已有文件导入、
+`生成 TextWithLang`（写到输出目录，打包时自动并进安装包根目录）。
+
+### 背景图与主题
+
+- 换图会立刻生效，并复制到输出目录的 `Background.png`，打包时一并带入。
+- 背景图上覆盖一层深色蒙版，换任何图都保证文字对比度。
+- 五个预设主色（靛蓝/青绿/玫红/琥珀/紫罗兰）会同步更新按钮与标签页强调色。
+- `Assets/IDETheme.tss` 给所有默认控件（字段标签、Slider、ScrollView）设了亮色文字，
+  避免深色字压深色底。
+
+核心操作还是三件事：
 
 1. 选一个要装的文件夹
 2. 填程序信息，或者直接手改 `Install.ConfigMeow`
